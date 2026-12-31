@@ -37,7 +37,7 @@ contract AddCollaterals is Script, ChangeBase {
     uint256 internal constant MARKET_HOURS = 4 days;
 
     // 엔화처럼 1센트 아래인 가격도 받도록 하한 1
-    int256 internal constant FALLBACK_MIN_ANSWER = 1;
+    int256 public constant FALLBACK_MIN_ANSWER = 1;
     int256 internal constant FALLBACK_MAX_ANSWER = 1_000_000e8;
 
     function run() external {
