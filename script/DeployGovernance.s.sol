@@ -2,6 +2,7 @@
 pragma solidity 0.8.28;
 
 import {Script} from "forge-std/Script.sol";
+import {VmSafe} from "forge-std/Vm.sol";
 
 import {Governance, GovernanceBase} from "./GovernanceBase.sol";
 
@@ -18,7 +19,8 @@ contract DeployGovernance is Script, GovernanceBase {
         g = _deployGovernance(proposers, cancellers, deployer);
         vm.stopBroadcast();
 
-        vm.writeJson(_toJson(g), _governancePath());
+        // 미리 실행할 때는 배포되지 않은 주소이므로 기록하지 않음
+        if (vm.isContext(VmSafe.ForgeContext.ScriptBroadcast)) vm.writeJson(_toJson(g), _governancePath());
     }
 
     /// @notice 배포가 끝난 뒤 체인의 권한 기록으로 검사
