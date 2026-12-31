@@ -27,18 +27,18 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    F[MarketFactory<br/>승인된 오라클, 금리 모델, 비율로만 생성]
+    F[MarketFactory<br/>승인된 값으로만 생성]
     F --> A
     F --> B
     F --> C
     subgraph A [WETH vault]
-        A1[예치금, 담보, 준비금] --- A2[ETH 오라클]
+        A1[예치금, 담보<br/>준비금] --- A2[ETH 오라클]
     end
     subgraph B [금 vault]
-        B1[예치금, 담보, 준비금] --- B2[금 오라클]
+        B1[예치금, 담보<br/>준비금] --- B2[금 오라클]
     end
     subgraph C [주식 vault]
-        C1[예치금, 담보, 준비금] --- C2[주식 오라클]
+        C1[예치금, 담보<br/>준비금] --- C2[주식 오라클]
     end
 ```
 
@@ -52,26 +52,26 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    subgraph S1 [관리자 쪽]
-        P1[노트북 감염] --> K[배포 키 탈취]
-        P2[서명 키 탈취] --> R[가짜 오라클 신청]
-        P3[서명 화면 조작] --> R
-    end
-    subgraph S2 [배포 쪽]
-        G[GitHub, 라이브러리 변조] --> D[다른 코드로 배포]
+    subgraph S4 [컨트랙트 쪽]
+        E[재진입, 기부<br/>플래시론, 청산 방해]
     end
     subgraph S3 [시장 쪽]
-        O[틀린 가격] --> X[담보보다 큰 빚]
-        M[담보 폭락] --> X
+        M[담보 폭락] --> X[담보보다 큰 빚]
+        O[틀린 가격] --> X
     end
-    subgraph S4 [컨트랙트 쪽]
-        E[재진입, 기부, 플래시론, 청산 방해]
+    subgraph S2 [배포 쪽]
+        G[GitHub<br/>라이브러리 변조] --> D[다른 코드로 배포]
     end
-    K -- "관리자 권한 제거" --x T[(예치금)]
-    R -- "서명 2/3, hash 대조, 48시간 대기와 취소" --x T
-    D -- "commit hash 고정, 배포 코드 대조" --x T
-    X -- "가격 검사, 청산, vault 격리" --x T
-    E -- "공격, 불변식 테스트" --x T
+    subgraph S1 [관리자 쪽]
+        P3[서명 화면 조작] --> R[가짜 오라클 신청]
+        P2[서명 키 탈취] --> R
+        P1[노트북 감염] --> K[배포 키 탈취]
+    end
+    E -- "공격 테스트<br/>불변식 테스트" --x T[(예치금)]
+    X -- "가격 검사, 청산<br/>vault 격리" --x T
+    D -- "commit hash 고정<br/>배포 코드 대조" --x T
+    R -- "서명 3개 중 2개, hash 대조<br/>48시간 대기와 취소" --x T
+    K -- "관리자 권한 제거" --x T
 ```
 
 | 들어오는 곳 | 공격 | 방어 | 상태 |
