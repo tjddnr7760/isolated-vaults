@@ -24,11 +24,11 @@ contract DeployGovernanceTest is GovernanceTest {
     }
 
     function checkGovernance(ChainLog[] memory logs) external view {
-        _checkGovernance(gov, logs);
+        _checkNewGovernance(gov, logs);
     }
 
     function readAndCheckGovernance(uint256 toBlock) external {
-        _checkGovernance(gov, _readLogs(address(gov.timelock), gov.deployBlock, toBlock));
+        _checkNewGovernance(gov, _readLogs(address(gov.timelock), gov.deployBlock, toBlock));
     }
 
     function _fetchLogs(address target, uint256 fromBlock, uint256 toBlock)
@@ -82,7 +82,7 @@ contract DeployGovernanceTest is GovernanceTest {
         assertTrue(gov.timelock.hasRole(gov.timelock.EXECUTOR_ROLE(), address(0)));
 
         // 권한 구조 검사도 통과
-        _checkGovernance(gov, _recordedLogs(address(gov.timelock)));
+        _checkNewGovernance(gov, _recordedLogs(address(gov.timelock)));
     }
 
     /// @dev T1.2.2
@@ -116,6 +116,7 @@ contract DeployGovernanceTest is GovernanceTest {
         // then
         assertEq(abi.encode(saved), abi.encode(gov));
         assertEq(saved.deployBlock, FORK_BLOCK);
+        assertEq(saved.deployer, DEPLOYER);
         assertEq(saved.proposerSafe.getOwners(), saved.proposers);
         assertEq(saved.cancellerSafe.getOwners(), saved.cancellers);
         assertTrue(saved.timelock.hasRole(PROPOSER_ROLE, address(saved.proposerSafe)));
@@ -174,6 +175,56 @@ contract DeployGovernanceTest is GovernanceTest {
     /// @dev T3.2.2
     function test_Attack_HiddenAdmin_Blocked() public {
         _assertHiddenRoleFound(ADMIN_ROLE, OTHER);
+    }
+
+    /// @dev T3.2.3. 최종 권한 표는 정상이지만 숨긴 신청이 48시간 뒤 실행됨
+    function test_Attack_HiddenChangeByRevokedProposer_Blocked() public {
+        // given
+        vm.recordLogs();
+        vm.startPrank(DEPLOYER);
+        gov.timelock = _timelockBeforeRenounce(address(gov.proposerSafe));
+        gov.timelock.grantRole(PROPOSER_ROLE, DEPLOYER);
+        (bytes memory change,) = _scheduleHiddenGrant();
+        gov.timelock.revokeRole(PROPOSER_ROLE, DEPLOYER);
+        gov.timelock.renounceRole(ADMIN_ROLE, DEPLOYER);
+        vm.stopPrank();
+        ChainLog[] memory logs = _recordedLogs(address(gov.timelock));
+
+        // when, then
+        vm.expectRevert(abi.encodeWithSelector(UnexpectedRole.selector, PROPOSER_ROLE, DEPLOYER));
+        this.checkGovernance(logs);
+
+        // 검사하지 않았다면 다른 지갑이 신청 권한을 얻음
+        _assertHiddenGrantWorks(change);
+    }
+
+    /// @dev T3.2.4. 권한 기록까지 정상이라 신청 기록으로만 찾을 수 있음
+    function test_Attack_HiddenChangeBySwappedSafe_Blocked() public {
+        // given
+        address[] memory attackers = _addresses(_signers("attacker"));
+        gov.proposerSafe = _deploySafe(attackers);
+        vm.recordLogs();
+        vm.startPrank(DEPLOYER);
+        gov.timelock = _timelockBeforeRenounce(address(gov.proposerSafe));
+        gov.timelock.renounceRole(ADMIN_ROLE, DEPLOYER);
+        vm.stopPrank();
+        vm.startPrank(address(gov.proposerSafe));
+        (bytes memory change, bytes32 id) = _scheduleHiddenGrant();
+        for (uint256 i; i < attackers.length; ++i) {
+            // address(1) 은 Safe 서명자 목록의 시작 표시
+            address prev = i == 0 ? address(1) : gov.proposers[i - 1];
+            gov.proposerSafe.swapOwner(prev, attackers[i], gov.proposers[i]);
+        }
+        vm.stopPrank();
+        ChainLog[] memory logs = _recordedLogs(address(gov.timelock));
+
+        // when, then
+        // 권한과 서명자만 보면 통과
+        _checkGovernance(gov, logs);
+        vm.expectRevert(abi.encodeWithSelector(ChangeAlreadyScheduled.selector, id));
+        this.checkGovernance(logs);
+
+        _assertHiddenGrantWorks(change);
     }
 
     /// @dev T3.3.1
@@ -261,15 +312,34 @@ contract DeployGovernanceTest is GovernanceTest {
         assertEq(vm.computeCreateAddress(DEPLOYER, nonceBefore).code.length, 0);
     }
 
+    /// @dev 배포 지갑이 아직 관리자인 타임락
+    function _timelockBeforeRenounce(address proposerSafe) internal returns (TimelockController timelock) {
+        address[] memory proposerRole = new address[](1);
+        proposerRole[0] = proposerSafe;
+        timelock = new TimelockController(MIN_DELAY, proposerRole, new address[](1), DEPLOYER);
+        timelock.grantRole(CANCELLER_ROLE, address(gov.cancellerSafe));
+    }
+
+    /// @dev 48시간 뒤 다른 지갑에 신청 권한을 주는 변경
+    function _scheduleHiddenGrant() internal returns (bytes memory change, bytes32 id) {
+        change = abi.encodeCall(IAccessControl.grantRole, (PROPOSER_ROLE, OTHER));
+        gov.timelock.schedule(address(gov.timelock), 0, change, 0, 0, MIN_DELAY);
+        id = gov.timelock.hashOperation(address(gov.timelock), 0, change, 0, 0);
+    }
+
+    function _assertHiddenGrantWorks(bytes memory change) internal {
+        assertFalse(gov.timelock.hasRole(PROPOSER_ROLE, OTHER));
+        vm.warp(vm.getBlockTimestamp() + 48 hours);
+        gov.timelock.execute(address(gov.timelock), 0, change, 0, 0);
+        assertTrue(gov.timelock.hasRole(PROPOSER_ROLE, OTHER));
+    }
+
     /// @dev 배포 지갑이 관리자인 동안 준 권한. 실제 타임락을 배포해 권한을 주고 검사
     function _assertHiddenRoleFound(bytes32 role, address account) internal {
         // given
-        address[] memory proposerRole = new address[](1);
-        proposerRole[0] = address(gov.proposerSafe);
         vm.recordLogs();
         vm.startPrank(DEPLOYER);
-        gov.timelock = new TimelockController(MIN_DELAY, proposerRole, new address[](1), DEPLOYER);
-        gov.timelock.grantRole(CANCELLER_ROLE, address(gov.cancellerSafe));
+        gov.timelock = _timelockBeforeRenounce(address(gov.proposerSafe));
         if (account != DEPLOYER) {
             gov.timelock.grantRole(role, account);
             gov.timelock.renounceRole(ADMIN_ROLE, DEPLOYER);

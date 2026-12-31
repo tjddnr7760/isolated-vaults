@@ -38,7 +38,7 @@ abstract contract HandOverBase is GovernanceBase {
         ChainLog[] memory governanceLogs,
         ChainLog[] memory factoryLogs
     ) internal {
-        _checkGovernance(g, governanceLogs);
+        _checkNewGovernance(g, governanceLogs);
         _checkApprovals(factory, recorded, factoryLogs);
 
         factory.transferOwnership(address(g.timelock));

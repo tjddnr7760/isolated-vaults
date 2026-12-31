@@ -25,6 +25,6 @@ contract DeployGovernance is Script, GovernanceBase {
     function check() external {
         require(block.chainid == SEPOLIA_CHAIN_ID, "Sepolia only");
         Governance memory g = _fromJson(vm.readFile(_governancePath()));
-        _checkGovernance(g, _readLogs(address(g.timelock), g.deployBlock, block.number));
+        _checkNewGovernance(g, _readLogs(address(g.timelock), g.deployBlock, block.number));
     }
 }

@@ -15,6 +15,8 @@ struct Governance {
     ISafe cancellerSafe;
     address[] proposers;
     address[] cancellers;
+    // 배포 중에만 타임락 관리자였던 지갑
+    address deployer;
     // 권한 기록을 읽기 시작할 블록
     uint256 deployBlock;
 }
@@ -57,11 +59,14 @@ abstract contract GovernanceBase is LogReader {
     /// @notice 서명자, 필요한 서명 수, 구현 주소, 모듈, 가드 중 하나가 다른 Safe
     error WrongSafe(address safe);
 
-    /// @notice 권한 표에 없는 지갑이 가진 권한
+    /// @notice 권한 표에 없는 지갑이 가졌거나 가진 적이 있는 권한
     error UnexpectedRole(bytes32 role, address account);
 
     /// @notice 권한 표에 있지만 체인이나 권한 기록에 없는 권한
     error MissingRole(bytes32 role, address account);
+
+    /// @notice 관리자를 넘기기 전에 이미 신청된 변경
+    error ChangeAlreadyScheduled(bytes32 id);
 
     /* 배포 */
 
@@ -74,6 +79,7 @@ abstract contract GovernanceBase is LogReader {
 
         g.proposers = proposers;
         g.cancellers = cancellers;
+        g.deployer = deployer;
         g.deployBlock = block.number;
         g.proposerSafe = _deploySafe(proposers);
         g.cancellerSafe = _deploySafe(cancellers);
@@ -117,6 +123,17 @@ abstract contract GovernanceBase is LogReader {
 
     /* 검사 */
 
+    /// @notice 관리자를 넘기기 전 검사. 배포 중에 숨겨 둔 신청까지 확인
+    /// @param logs 배포 블록부터 읽은 타임락의 모든 이벤트
+    function _checkNewGovernance(Governance memory g, ChainLog[] memory logs) internal view {
+        _checkGovernance(g, logs);
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].topics[0] == TimelockController.CallScheduled.selector) {
+                revert ChangeAlreadyScheduled(logs[i].topics[1]);
+            }
+        }
+    }
+
     /// @param logs 배포 블록부터 읽은 타임락의 모든 이벤트
     function _checkGovernance(Governance memory g, ChainLog[] memory logs) internal view {
         require(g.timelock.getMinDelay() == MIN_DELAY, WrongDelay(g.timelock.getMinDelay()));
@@ -127,9 +144,9 @@ abstract contract GovernanceBase is LogReader {
             if (logs[i].topics[0] != IAccessControl.RoleGranted.selector) continue;
             bytes32 role = logs[i].topics[1];
             address account = address(uint160(uint256(logs[i].topics[2])));
-            require(
-                !g.timelock.hasRole(role, account) || _isExpectedRole(g, role, account), UnexpectedRole(role, account)
-            );
+            // 지금은 없는 권한도 거부. 배포 지갑이 잠시 가졌던 관리자 권한만 예외
+            bool renouncedDeployer = role == ADMIN_ROLE && account == g.deployer && !g.timelock.hasRole(role, account);
+            require(renouncedDeployer || _isExpectedRole(g, role, account), UnexpectedRole(role, account));
         }
 
         _checkRole(g, logs, ADMIN_ROLE, address(g.timelock));
@@ -181,6 +198,7 @@ abstract contract GovernanceBase is LogReader {
         vm.serializeAddress(key, "cancellerSafe", address(g.cancellerSafe));
         vm.serializeAddress(key, "proposers", g.proposers);
         vm.serializeAddress(key, "cancellers", g.cancellers);
+        vm.serializeAddress(key, "deployer", g.deployer);
         return vm.serializeUint(key, "deployBlock", g.deployBlock);
     }
 
@@ -191,6 +209,7 @@ abstract contract GovernanceBase is LogReader {
             cancellerSafe: ISafe(vm.parseJsonAddress(json, ".cancellerSafe")),
             proposers: vm.parseJsonAddressArray(json, ".proposers"),
             cancellers: vm.parseJsonAddressArray(json, ".cancellers"),
+            deployer: vm.parseJsonAddress(json, ".deployer"),
             deployBlock: vm.parseJsonUint(json, ".deployBlock")
         });
     }
