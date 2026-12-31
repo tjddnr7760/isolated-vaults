@@ -49,6 +49,12 @@ contract Deploy is Script, DeployBase {
         vm.serializeAddress(key, "wethOracle", address(d.wethOracle));
         vm.serializeAddress(key, "linkOracle", address(d.linkOracle));
         vm.serializeAddress(key, "wethMarket", address(d.wethMarket));
+        // 관리자를 넘길 때 승인 목록 검사가 쓰는 값
+        vm.serializeUint(key, "factoryBlock", block.number);
+        string[] memory lltvs = new string[](2);
+        lltvs[0] = vm.toString(d.wethMarket.LLTV());
+        lltvs[1] = vm.toString(d.linkMarket.LLTV());
+        vm.serializeString(key, "lltvs", lltvs);
         string memory json = vm.serializeAddress(key, "linkMarket", address(d.linkMarket));
         vm.writeJson(json, string.concat("deployments/", vm.toString(block.chainid), ".json"));
     }
