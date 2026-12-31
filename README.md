@@ -53,7 +53,7 @@ flowchart TB
 ```mermaid
 flowchart LR
     subgraph S4 [컨트랙트 쪽]
-        E[재진입, 기부<br/>플래시론, 청산 방해]
+        E[재진입, 기부<br/>플래시론<br/>청산 방해]
     end
     subgraph S3 [시장 쪽]
         M[담보 폭락] --> X[담보보다 큰 빚]
