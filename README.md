@@ -5,7 +5,7 @@
 
 **데모**: https://isolated-vaults.pages.dev (Sepolia 테스트넷)
 
-## 담보 대출은 어떻게 돌아가나
+## 담보 대출 구조
 
 ```mermaid
 flowchart LR
