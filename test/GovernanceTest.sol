@@ -8,6 +8,7 @@ import {Governance, GovernanceBase} from "../script/GovernanceBase.sol";
 import {ChainLog} from "../script/LogReader.sol";
 import {ISafe} from "../script/interfaces/ISafe.sol";
 import {MarketFactory} from "../src/MarketFactory.sol";
+import {AggregatorV3Interface} from "../src/interfaces/AggregatorV3Interface.sol";
 
 /// @notice 권한 구조 테스트 공통 바탕. Sepolia 를 복제해 실제 Safe 와 MarketFactory 사용
 abstract contract GovernanceTest is Test, GovernanceBase {
@@ -120,5 +121,20 @@ abstract contract GovernanceTest is Test, GovernanceBase {
     function _assertSafeRevert(bool ok, bytes memory result, string memory code) internal pure {
         assertFalse(ok);
         assertEq(result, abi.encodeWithSignature("Error(string)", code));
+    }
+
+    function _refreshFeed(address feed) internal {
+        _refreshFeed(feed, 100);
+    }
+
+    /// @dev 복제한 체인에서는 Chainlink 가 갱신되지 않아 가격과 갱신 시각만 바꿈
+    function _refreshFeed(address feed, int256 percent) internal {
+        (uint80 round, int256 answer,,, uint80 answeredIn) = AggregatorV3Interface(feed).latestRoundData();
+        uint256 time = vm.getBlockTimestamp();
+        vm.mockCall(
+            feed,
+            abi.encodeCall(AggregatorV3Interface.latestRoundData, ()),
+            abi.encode(round, answer * percent / 100, time, time, answeredIn)
+        );
     }
 }

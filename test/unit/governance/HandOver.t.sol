@@ -192,7 +192,7 @@ contract HandOverTest is GovernanceTest, HandOverBase {
         assertApproxEqAbs(VAULT.debtOf(BORROWER), debtBefore - 100e6, 1);
 
         // 가격이 40% 내린 뒤 청산
-        _refreshPrice(60);
+        _refreshFeed(address(ETH_FEED), 60);
         deal(address(loanToken), LIQUIDATOR, 100_000e6);
         vm.startPrank(LIQUIDATOR);
         loanToken.approve(address(VAULT), type(uint256).max);
@@ -417,7 +417,7 @@ contract HandOverTest is GovernanceTest, HandOverBase {
 
     /// @dev 예치 100,000 USDC, 담보 1 WETH, 담보 가치의 80% 대출
     function _openPosition() internal {
-        _refreshPrice(100);
+        _refreshFeed(address(ETH_FEED));
         deal(address(loanToken), SUPPLIER, 100_000e6);
         vm.startPrank(SUPPLIER);
         loanToken.approve(address(VAULT), type(uint256).max);
@@ -433,16 +433,5 @@ contract HandOverTest is GovernanceTest, HandOverBase {
         // forge-lint: disable-next-line(unsafe-typecast)
         VAULT.borrow(uint256(answer) * 80 / 100 / 100, BORROWER, BORROWER);
         vm.stopPrank();
-    }
-
-    /// @dev 복제한 체인에서는 Chainlink 가 갱신되지 않아 가격과 갱신 시각만 바꿈
-    function _refreshPrice(int256 percent) internal {
-        (uint80 round, int256 answer,,, uint80 answeredIn) = ETH_FEED.latestRoundData();
-        uint256 time = vm.getBlockTimestamp();
-        vm.mockCall(
-            address(ETH_FEED),
-            abi.encodeCall(AggregatorV3Interface.latestRoundData, ()),
-            abi.encode(round, answer * percent / 100, time, time, answeredIn)
-        );
     }
 }
