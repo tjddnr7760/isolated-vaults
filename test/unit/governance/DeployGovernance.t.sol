@@ -122,6 +122,19 @@ contract DeployGovernanceTest is GovernanceTest {
         assertTrue(saved.timelock.hasRole(PROPOSER_ROLE, address(saved.proposerSafe)));
     }
 
+    /// @dev QA-14. 실제로 보내지 않은 실행
+    function test_Record_KeepsFileWithoutBroadcast() public {
+        // given
+        string memory path = _governancePath();
+        string memory recordBefore = vm.exists(path) ? vm.readFile(path) : "";
+
+        // when
+        new DeployGovernance().run(_addresses(_signers("newProposer")), _addresses(_signers("newCanceller")));
+
+        // then
+        assertEq(vm.exists(path) ? vm.readFile(path) : "", recordBefore);
+    }
+
     /* 잘못된 입력 */
 
     /// @dev T2.1.1

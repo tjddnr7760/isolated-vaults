@@ -2,6 +2,7 @@
 pragma solidity 0.8.28;
 
 import {Script} from "forge-std/Script.sol";
+import {VmSafe} from "forge-std/Vm.sol";
 import {console} from "forge-std/console.sol";
 
 import {MarketFactory} from "../src/MarketFactory.sol";
@@ -65,7 +66,8 @@ contract AddCollaterals is Script, ChangeBase {
             string memory entry = vm.serializeAddress(item, "oracle", address(oracles[i]));
             written = vm.serializeString(out, item, entry);
         }
-        vm.writeJson(written, path);
+        // 미리 실행할 때는 배포되지 않은 주소이므로 기록하지 않음
+        if (vm.isContext(VmSafe.ForgeContext.ScriptBroadcast)) vm.writeJson(written, path);
 
         bytes[] memory changes = _approvalChanges(factory, oracles);
         for (uint256 i; i < changes.length; ++i) {
