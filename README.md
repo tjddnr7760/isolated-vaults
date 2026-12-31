@@ -23,7 +23,7 @@ flowchart LR
 
 ## vault 구조
 
-담보 하나에 vault 하나입니다. 가격을 읽는 오라클도 따로 둡니다.
+담보 하나에 vault 하나입니다. 가격을 읽는 오라클도 구분합니다.
 
 ```mermaid
 flowchart TB
