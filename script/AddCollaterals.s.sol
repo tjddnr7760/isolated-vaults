@@ -2,9 +2,13 @@
 pragma solidity 0.8.28;
 
 import {Script} from "forge-std/Script.sol";
+import {VmSafe} from "forge-std/Vm.sol";
+import {console} from "forge-std/console.sol";
 
 import {MarketFactory} from "../src/MarketFactory.sol";
 import {OracleAdapter} from "../src/OracleAdapter.sol";
+import {IMarketFactory} from "../src/interfaces/IMarketFactory.sol";
+import {ChangeBase} from "./ChangeBase.sol";
 import {TestToken} from "./testnet/TestToken.sol";
 
 /// @notice 담보 하나. 테스트 토큰과 Chainlink 피드
@@ -18,10 +22,11 @@ struct Asset {
     uint256 maxStaleness;
 }
 
-/// @notice Sepolia 에서 Chainlink USD 피드가 있는 담보를 추가. 토큰, 오라클 배포 후 공장에
-/// 허용
-/// @dev owner 키스토어(--account)로 서명. 시장은 만들지 않고 화면에서 누구나 만들게 둠
-contract AddCollaterals is Script {
+/// @notice Sepolia 에서 Chainlink USD 피드가 있는 담보를 추가. 토큰과 오라클을 배포하고 승인
+/// 신청
+/// 데이터 출력
+/// @dev 배포는 키스토어(--account)로 서명. 승인은 신청용 Safe 가 신청하고 48시간 뒤 실행
+contract AddCollaterals is Script, ChangeBase {
     uint256 internal constant SEPOLIA_CHAIN_ID = 11155111;
 
     // 1시간 피드
@@ -32,43 +37,93 @@ contract AddCollaterals is Script {
     uint256 internal constant MARKET_HOURS = 4 days;
 
     // 엔화처럼 1센트 아래인 가격도 받도록 하한 1
-    int256 internal constant FALLBACK_MIN_ANSWER = 1;
+    int256 public constant FALLBACK_MIN_ANSWER = 1;
     int256 internal constant FALLBACK_MAX_ANSWER = 1_000_000e8;
 
     function run() external {
         require(block.chainid == SEPOLIA_CHAIN_ID, "Sepolia only");
-        string memory path = string.concat("deployments/", vm.toString(block.chainid), ".json");
-        string memory json = vm.readFile(path);
+        string memory prefix = string.concat("deployments/", vm.toString(block.chainid));
+        string memory json = vm.readFile(string.concat(prefix, ".json"));
         MarketFactory factory = MarketFactory(vm.parseJsonAddress(json, ".factory"));
         address loanToken = vm.parseJsonAddress(json, ".loanToken");
+        string memory path = string.concat(prefix, "-collaterals.json");
+        string memory recorded = vm.readFile(path);
 
-        Asset[] memory assets = sepoliaAssets();
-        string memory out = "collaterals";
-        string memory written;
+        // 이미 기록된 담보는 건너뜀. 기록이 지워지면 승인 목록 검사가 실패
+        Asset[] memory assets = _unrecorded(sepoliaAssets(), recorded);
+        require(assets.length != 0, "Nothing to add");
 
         vm.startBroadcast();
-        for (uint256 i; i < assets.length; ++i) {
-            Asset memory a = assets[i];
-            TestToken token = new TestToken(a.name, a.symbol, a.decimals, a.faucetAmount);
-            OracleAdapter oracle = new OracleAdapter(
-                a.feed, loanToken, address(token), a.maxStaleness, FALLBACK_MIN_ANSWER, FALLBACK_MAX_ANSWER
-            );
-            // 지금 가격을 읽지 못하면 허용 전에 멈춤
-            oracle.price();
-            factory.enableOracle(address(oracle));
-
-            string memory item = a.symbol;
-            vm.serializeAddress(item, "token", address(token));
-            vm.serializeAddress(item, "feed", a.feed);
-            string memory entry = vm.serializeAddress(item, "oracle", address(oracle));
-            written = vm.serializeString(out, a.symbol, entry);
-        }
-        // 안정 자산용 높은 한도, 변동 큰 자산용 낮은 한도
-        if (!factory.isLltvEnabled(0.915e18)) factory.enableLltv(0.915e18);
-        if (!factory.isLltvEnabled(0.625e18)) factory.enableLltv(0.625e18);
+        (TestToken[] memory tokens, OracleAdapter[] memory oracles) = _deployAssets(assets, loanToken);
         vm.stopBroadcast();
 
-        vm.writeJson(written, string.concat("deployments/", vm.toString(block.chainid), "-collaterals.json"));
+        string memory out = "collaterals";
+        string memory written = vm.serializeJson(out, recorded);
+        for (uint256 i; i < assets.length; ++i) {
+            string memory item = assets[i].symbol;
+            vm.serializeAddress(item, "token", address(tokens[i]));
+            vm.serializeAddress(item, "feed", assets[i].feed);
+            string memory entry = vm.serializeAddress(item, "oracle", address(oracles[i]));
+            written = vm.serializeString(out, item, entry);
+        }
+        // 미리 실행할 때는 배포되지 않은 주소이므로 기록하지 않음
+        if (vm.isContext(VmSafe.ForgeContext.ScriptBroadcast)) vm.writeJson(written, path);
+
+        bytes[] memory changes = _approvalChanges(factory, oracles);
+        for (uint256 i; i < changes.length; ++i) {
+            console.log("data:");
+            console.logBytes(_scheduleData(address(factory), changes[i]));
+        }
+    }
+
+    function _unrecorded(Asset[] memory assets, string memory recorded) internal view returns (Asset[] memory left) {
+        left = new Asset[](assets.length);
+        uint256 count;
+        for (uint256 i; i < assets.length; ++i) {
+            if (!vm.keyExistsJson(recorded, string.concat(".", assets[i].symbol))) left[count++] = assets[i];
+        }
+        assembly ("memory-safe") {
+            mstore(left, count)
+        }
+    }
+
+    function _deployAssets(Asset[] memory assets, address loanToken)
+        internal
+        returns (TestToken[] memory tokens, OracleAdapter[] memory oracles)
+    {
+        tokens = new TestToken[](assets.length);
+        oracles = new OracleAdapter[](assets.length);
+        for (uint256 i; i < assets.length; ++i) {
+            Asset memory a = assets[i];
+            tokens[i] = new TestToken(a.name, a.symbol, a.decimals, a.faucetAmount);
+            oracles[i] = new OracleAdapter(
+                a.feed, loanToken, address(tokens[i]), a.maxStaleness, FALLBACK_MIN_ANSWER, FALLBACK_MAX_ANSWER
+            );
+            // 지금 가격을 읽지 못하면 신청 전에 멈춤
+            oracles[i].price();
+        }
+    }
+
+    /// @notice 신청할 승인. 오라클마다 하나, 아직 승인되지 않은 LLTV 마다 하나
+    function _approvalChanges(MarketFactory factory, OracleAdapter[] memory oracles)
+        internal
+        view
+        returns (bytes[] memory changes)
+    {
+        // 안정 자산용 높은 한도, 변동 큰 자산용 낮은 한도
+        uint256[2] memory lltvs = [uint256(0.915e18), 0.625e18];
+        changes = new bytes[](oracles.length + lltvs.length);
+        uint256 count;
+        for (uint256 i; i < oracles.length; ++i) {
+            changes[count++] = abi.encodeCall(IMarketFactory.enableOracle, (address(oracles[i])));
+        }
+        for (uint256 i; i < lltvs.length; ++i) {
+            if (factory.isLltvEnabled(lltvs[i])) continue;
+            changes[count++] = abi.encodeCall(IMarketFactory.enableLltv, (lltvs[i]));
+        }
+        assembly ("memory-safe") {
+            mstore(changes, count)
+        }
     }
 
     function sepoliaAssets() public pure returns (Asset[] memory a) {
